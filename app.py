@@ -1,4 +1,5 @@
 import base64
+from datetime import datetime
 from io import BytesIO
 import json
 import re
@@ -43,7 +44,12 @@ def encode_image_base64(img: Image.Image) -> str:
 
 def transcribe_voice(audio_bytes: bytes) -> str:
     try:
-        res = client.audio.transcriptions.create(file=("voice_input.wav", audio_bytes), model="whisper-large-v3", prompt="Origin AI, Minecraft, Bedrock, Java, Tulsidas, Surdas, Avengers Doomsday, Hindi, Hinglish, math, science.", response_format="text")
+        res = client.audio.transcriptions.create(
+            file=("voice_input.wav", audio_bytes),
+            model="whisper-large-v3",
+            prompt="Origin AI, Minecraft, Bedrock, Java, Tulsidas, Surdas, Avengers Doomsday, Hindi, Hinglish, math, science.",
+            response_format="text"
+        )
         return str(res).strip()
     except Exception as e:
         st.error(f"Mic transcription error: {e}")
@@ -89,10 +95,16 @@ def speak_instantly(text: str, voice_style: str = "Female (Lively)", speed: floa
         if (window.speechSynthesis.getVoices().length === 0) {{ window.speechSynthesis.onvoiceschanged = startSpeech; }} else {{ startSpeech(); }}
     </script>
     """, height=45)
+st.session_state.setdefault("messages", [])
+st.session_state.setdefault("api_history", [])
+st.session_state.setdefault("last_audio_id", None)
+st.session_state.setdefault("saved_chats", {})
+
+MODES = ["All-in-One Helper", "Step-by-Step Math Solver", "School Subjects Tutor", "Cooking & Recipes Chef", "Daily Life & Ideas"]
 
 with st.sidebar:
     st.header("✨ Origin AI Modes")
-    mode = st.radio("Choose what Origin AI should focus on:", ["All-in-One Helper", "Step-by-Step Math Solver", "School Subjects Tutor", "Cooking & Recipes Chef", "Daily Life & Ideas"])
+    mode = st.radio("Choose what Origin AI should focus on:", MODES)
     use_web = st.toggle("🌐 Live Internet Search (2026 Info)", value=True)
     voice_reply = st.toggle("🔊 Instant Voice Output", value=True)
     voice_style = st.selectbox("🎙️ Voice Style:", ["Female (Lively)", "Male (Clear)"]) if voice_reply else "Female (Lively)"
@@ -107,11 +119,45 @@ with st.sidebar:
         st.image(uploaded_image, caption="Vision AI ready!", use_container_width=True)
 
     st.divider()
-    if st.button("🗑️ Start New Chat"):
+    st.header("💾 Saved Chats")
+    if st.button("➕ New Chat", use_container_width=True):
         st.session_state.messages = []
         st.session_state.api_history = []
-        st.session_state.last_audio_id = None
         st.rerun()
+
+    if st.session_state.messages:
+        default_title = st.session_state.messages[0]["content"].replace("🎙️ ", "").replace("📸 *[Photo attached]*\n\n", "")[:28]
+        chat_title = st.text_input("Chat name:", value=default_title, label_visibility="collapsed")
+        if st.button("📌 Bookmark in Session", use_container_width=True):
+            title = chat_title.strip() or f"Chat {len(st.session_state.saved_chats) + 1}"
+            st.session_state.saved_chats[title] = {"mode": mode, "messages": list(st.session_state.messages), "api_history": list(st.session_state.api_history)}
+            st.success(f"Saved '{title}'!")
+
+        export_payload = json.dumps({"mode": mode, "saved_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "messages": st.session_state.messages, "api_history": st.session_state.api_history}, ensure_ascii=False, indent=2)
+        st.download_button("⬇️ Download Chat (.json)", data=export_payload, file_name=f"origin_ai_{datetime.now().strftime('%Y%m%d_%H%M')}.json", mime="application/json", use_container_width=True)
+
+    if st.session_state.saved_chats:
+        st.caption("Bookmarked Chats:")
+        for title in list(st.session_state.saved_chats.keys()):
+            c1, c2 = st.columns([4, 1])
+            if c1.button(f"💬 {title}", key=f"load_{title}", use_container_width=True):
+                st.session_state.messages = list(st.session_state.saved_chats[title]["messages"])
+                st.session_state.api_history = list(st.session_state.saved_chats[title]["api_history"])
+                st.rerun()
+            if c2.button("🗑️", key=f"del_{title}"):
+                del st.session_state.saved_chats[title]
+                st.rerun()
+
+    restored_file = st.file_uploader("📂 Restore Downloaded Chat (.json):", type=["json"], key="restore_chat")
+    if restored_file is not None:
+        try:
+            loaded = json.loads(restored_file.getvalue().decode("utf-8"))
+            if "messages" in loaded and st.button("✅ Open Restored Chat", use_container_width=True):
+                st.session_state.messages = loaded["messages"]
+                st.session_state.api_history = loaded.get("api_history", [])
+                st.rerun()
+        except Exception:
+            st.error("Invalid chat file.")
 
 LANGUAGE_RULE = "LANGUAGE RULE: You are fluent in English, Hindi (Devanagari), and Hinglish. Match the user's language and style. Be direct, fast, and helpful. Never use HTML tags like <br> or phonetic pronunciation guides."
 
@@ -127,10 +173,6 @@ if st.session_state.get("current_mode") != mode:
     st.session_state.current_mode = mode
     st.session_state.messages = []
     st.session_state.api_history = []
-
-st.session_state.setdefault("messages", [])
-st.session_state.setdefault("api_history", [])
-st.session_state.setdefault("last_audio_id", None)
 
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
